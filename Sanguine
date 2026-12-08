@@ -1,4 +1,3 @@
-```lua
 --[[
     ARCANE SIGIL v2 — compass-star seal crosshair (smaller, prismatic)
 
@@ -1002,4 +1001,3 @@ env.ArcaneSigilKill = function()
     pcall(function() gui:Destroy() end)
     env.ArcaneSigilKill = nil
 end
-```
