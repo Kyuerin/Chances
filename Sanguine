@@ -25,7 +25,7 @@
     Test keys:  = add a kill    - reset
 
     AIMBOT — hold RMB: snaps the camera to the closest head near your cursor, inside the
-    FOV. Red snap line while aiming, nothing else drawn. Whatever the aimbot is on counts
+    FOV ring. Red snap line + head marker while aiming. Whatever the aimbot is on counts
     as "engaged", so those kills feed the tiers, and the seal locks crimson onto it
     (even in focus mode).
 
@@ -69,10 +69,11 @@ local CONFIG = {
 
     -- aimbot
     AIM_KEY      = Enum.UserInputType.MouseButton2, -- RMB
-    AIM_FOV      = 216,      -- diameter of the lock cone, in pixels (no ring drawn)
+    AIM_FOV      = 216,      -- diameter of the lock cone, in pixels
     AIM_RANGE    = 600,      -- studs
     AIM_LOCK     = 0.2,      -- seconds a target is held before re-picking
     AIM_SNAP     = 1,        -- 1 = instant snap, lower = smooth
+    AIM_SHOW_FOV = true,     -- draw the faint lock ring while aiming
 }
 local TIER_NAMES = {"Dormant", "Kindled", "Awakened", "Ascendant", "Transcendent"}
 
@@ -660,7 +661,7 @@ local aimTarget = nil
 local aimLockStart = nil
 
 local drawings = {}
-local SnapLine
+local SnapLine, HeadDot, FovRing
 local function mkDrawing(class, props)
     local ok, obj = pcall(function() return Drawing.new(class) end)
     if not ok or not obj then return nil end
@@ -669,9 +670,16 @@ local function mkDrawing(class, props)
     return obj
 end
 SnapLine = mkDrawing("Line", {Color = Color3.fromRGB(255, 0, 0), Thickness = 2, Transparency = 0.15, Visible = false})
+HeadDot = mkDrawing("Circle", {Color = Color3.fromRGB(255, 0, 0), Thickness = 2, NumSides = 32, Radius = 5, Filled = false, Visible = false})
+if CONFIG.AIM_SHOW_FOV then
+    FovRing = mkDrawing("Circle", {Color = Color3.fromRGB(255, 70, 95), Thickness = 1, NumSides = 64,
+        Radius = CONFIG.AIM_FOV / 2, Filled = false, Transparency = 0.55, Visible = false})
+end
 
 local function hideAimDrawings()
     if SnapLine then SnapLine.Visible = false end
+    if HeadDot then HeadDot.Visible = false end
+    if FovRing then FovRing.Visible = false end
 end
 
 local function liveHead(pl)
@@ -682,7 +690,7 @@ local function liveHead(pl)
     return head, hum
 end
 
--- closest live head to the cursor, inside the FOV and range
+-- closest live head to the cursor, inside the FOV ring and range
 local function pickAimTarget(cam, cursor)
     local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
     if not me then return nil end
@@ -978,11 +986,23 @@ RunService:BindToRenderStep(AIM_STEP, Enum.RenderPriority.Camera.Value + 1, func
         return
     end
 
+    local sp = cam:WorldToViewportPoint(head.Position)
+    local target = Vector2.new(sp.X, sp.Y)
+    local centre = cam.ViewportSize / 2
+
     if SnapLine then
-        local sp = cam:WorldToViewportPoint(head.Position)
-        SnapLine.From = cam.ViewportSize / 2
-        SnapLine.To = Vector2.new(sp.X, sp.Y)
+        SnapLine.From = centre
+        SnapLine.To = target
         SnapLine.Visible = true
+    end
+    if HeadDot then
+        HeadDot.Position = target
+        HeadDot.Visible = true
+    end
+    if FovRing then
+        FovRing.Position = centre
+        FovRing.Radius = CONFIG.AIM_FOV / 2
+        FovRing.Visible = true
     end
 
     cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, head.Position), CONFIG.AIM_SNAP)
