@@ -39,7 +39,13 @@
       Basilisk  venom yellow-green to deep emerald; the star becomes a serpent's eye with a
                 slit pupil that narrows and burns gold when you look at someone
 
-    Keys:  Right Alt = show / hide      Right Ctrl = next theme      [ = focus mode      End = remove
+    AIMBOT — hold RMB: snaps to the closest target near your cursor, inside the FOV.
+    MMB flips the aim point between head and torso (R15 UpperTorso, R6 Torso). A short
+    flash above the seal says which is live. Aimbot targets count as engaged, so those
+    kills feed the tiers, and the seal locks onto them even in focus mode.
+
+    Keys:  Right Alt = show / hide      Right Ctrl = next theme      [ = focus mode
+           RMB = aim (hold)      MMB = head / torso      End = remove
 ]]
 
 -- ======================= SETTINGS =======================
@@ -76,6 +82,19 @@ local CONFIG = {
     RESET_ON_DEATH = true,   -- true = it's a killstreak (dying resets it); false = counts all session
     TEST_KILL_KEY  = Enum.KeyCode.Equals,
     TEST_RESET_KEY = Enum.KeyCode.Minus,
+
+    -- aimbot
+    AIM_KEY   = Enum.UserInputType.MouseButton2, -- RMB, hold to aim
+    PART_KEY  = Enum.UserInputType.MouseButton3, -- MMB, flips head <-> torso
+    AIM_PART  = "Head",  -- starting point: "Head" or "Torso"
+    AIM_FOV   = 216,     -- diameter of the lock cone, in pixels (no ring drawn)
+    AIM_RANGE = 600,     -- studs
+    AIM_LOCK  = 0.2,     -- seconds a target is held before re-picking
+    AIM_SNAP  = 1,       -- 1 = instant snap, lower = smooth
+}
+local PART_ORDER = {
+    Head  = {"Head"},
+    Torso = {"UpperTorso", "Torso", "HumanoidRootPart"},
 }
 local TIER_NAMES = {"Dormant", "Kindled", "Awakened", "Ascendant", "Transcendent"}
 
@@ -1048,6 +1067,20 @@ rank.TextTransparency = 1
 rank.ZIndex = 10
 rank.Parent = root
 
+-- aim point flash (head / torso), sits above the rank line
+local partLabel = Instance.new("TextLabel")
+partLabel.AnchorPoint = Vector2.new(0.5, 1)
+partLabel.Size = UDim2.fromOffset(200, 14)
+partLabel.Position = UDim2.fromOffset(0, -(R_RIM + 22 * S))
+partLabel.BackgroundTransparency = 1
+partLabel.Font = Enum.Font.Garamond
+partLabel.TextSize = 13
+partLabel.TextColor3 = Color3.fromRGB(255, 90, 110)
+partLabel.TextStrokeTransparency = 0.45
+partLabel.TextTransparency = 1
+partLabel.ZIndex = 10
+partLabel.Parent = root
+
 -- ---------- STATE ----------
 local theme, stops
 local function applyTheme(name)
@@ -1062,6 +1095,13 @@ local born = os.clock()
 local gap, recoil, lock = CONFIG.BASE_GAP, 0, 0
 local fireT, holding = 10, false
 local holdStart, charge = 0, 0
+
+-- aimbot state
+local aimEnabled = false
+local aimTarget = nil
+local aimLockStart = nil
+local aimPart = PART_ORDER[CONFIG.AIM_PART] and CONFIG.AIM_PART or "Head"
+local partFlash = 10
 
 -- ---------- KILLS ----------
 local K = {
@@ -1110,8 +1150,18 @@ local function watchHumanoid(h)
 end
 -- the game's own kill counter, if it has one
 local function hookStat(v)
-    if K.statConn or not (v:IsA("IntValue") or v:IsA("NumberValue")) then return end
+    if not (v:IsA("IntValue") or v:IsA("NumberValue")) then return end
     local n = v.Name:lower()
+    -- the game's death counter going up = you died -> reset (catches games that skip Humanoid.Died)
+    if not K.deathConn and (n:find("death") or n:find("wipeout")) then
+        local lastD = v.Value
+        K.deathConn = track(v.Changed:Connect(function(new)
+            if type(new) == "number" and new > lastD and CONFIG.RESET_ON_DEATH then resetKills() end
+            lastD = new
+        end))
+        return
+    end
+    if K.statConn then return end
     local isKill = (n:find("kill") or n:find("elim") or n:find("frag") or n:find("takedown") or n == "ko" or n == "kos")
     if not isKill or n:find("death") or n:find("streak") then return end
     K.source = "leaderstats"
@@ -1142,12 +1192,24 @@ do
     end
     track(Players.PlayerAdded:Connect(function(pl) track(pl.CharacterAdded:Connect(watchChar)) end))
     -- your own death resets the streak
+    -- your own death resets the count. Several signals, because games kill you differently:
+    -- Humanoid.Died, health hitting 0, the character being removed, or a fresh respawn.
+    local function died()
+        if CONFIG.RESET_ON_DEATH then resetKills() end
+    end
     local function hookMe(c)
         local h = c:WaitForChild("Humanoid", 5)
-        if h then track(h.Died:Connect(function() if CONFIG.RESET_ON_DEATH then resetKills() end end)) end
+        if h then
+            track(h.Died:Connect(died))
+            track(h.HealthChanged:Connect(function(v) if v <= 0 then died() end end))
+        end
     end
     if player.Character then task.spawn(hookMe, player.Character) end
-    track(player.CharacterAdded:Connect(hookMe))
+    track(player.CharacterAdded:Connect(function(c)
+        died() -- a new body means the old one is gone
+        hookMe(c)
+    end))
+    track(player.CharacterRemoving:Connect(died))
 end
 local infoText = ""
 
@@ -1190,6 +1252,58 @@ local function hovered(cam, pos)
     return nil
 end
 
+-- ---------- AIMBOT ----------
+local drawings = {}
+local SnapLine
+local function mkDrawing(class, props)
+    local ok, obj = pcall(function() return Drawing.new(class) end)
+    if not ok or not obj then return nil end
+    for k, v in pairs(props) do pcall(function() obj[k] = v end) end
+    table.insert(drawings, obj)
+    return obj
+end
+SnapLine = mkDrawing("Line", {Color = Color3.fromRGB(255, 0, 0), Thickness = 2, Transparency = 0.15, Visible = false})
+
+local function hideAimDrawings()
+    if SnapLine then SnapLine.Visible = false end
+end
+
+-- resolves the part for the current aim mode on a given character
+local function liveTarget(pl)
+    if not pl or not pl.Character then return nil end
+    local hum = pl.Character:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return nil end
+    for _, name in ipairs(PART_ORDER[aimPart]) do
+        local p = pl.Character:FindFirstChild(name)
+        if p and p:IsA("BasePart") then return p, hum end
+    end
+    return nil
+end
+
+-- closest live target part to the cursor, inside the FOV and range
+local function pickAimTarget(cam, cursor)
+    local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if not me then return nil end
+    local centre = cam.ViewportSize / 2
+    local best, bestDist = nil, math.huge
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= player then
+            local part = liveTarget(pl)
+            if part then
+                local sp, onScreen = cam:WorldToViewportPoint(part.Position)
+                local p = Vector2.new(sp.X, sp.Y)
+                if sp.Z > 0 and onScreen
+                    and (p - centre).Magnitude <= CONFIG.AIM_FOV / 2
+                    and (part.Position - me.Position).Magnitude <= CONFIG.AIM_RANGE then
+                    local d = (p - cursor).Magnitude
+                    if d < bestDist then best, bestDist = pl, d end
+                end
+            end
+        end
+    end
+    return best
+end
+
 -- ---------- INPUT ----------
 track(UserInputService.InputBegan:Connect(function(input, gp)
     if input.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -1197,6 +1311,18 @@ track(UserInputService.InputBegan:Connect(function(input, gp)
         holdStart = os.clock()
         recoil = math.min(recoil + CONFIG.FIRE_KICK, CONFIG.MAX_GAP)
         fireT = 0
+        return
+    end
+    if input.UserInputType == CONFIG.AIM_KEY then
+        aimEnabled = true
+        aimTarget, aimLockStart = nil, nil
+        return
+    end
+    if input.UserInputType == CONFIG.PART_KEY then
+        aimPart = (aimPart == "Head") and "Torso" or "Head"
+        aimTarget, aimLockStart = nil, nil -- re-pick against the new part
+        partLabel.Text = aimPart:upper()
+        partFlash = 0
         return
     end
     if gp then return end
@@ -1223,6 +1349,11 @@ track(UserInputService.InputBegan:Connect(function(input, gp)
 end))
 track(UserInputService.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 then holding = false end
+    if input.UserInputType == CONFIG.AIM_KEY then
+        aimEnabled = false
+        aimTarget, aimLockStart = nil, nil
+        hideAimDrawings()
+    end
 end))
 
 -- ---------- RENDER ----------
@@ -1239,13 +1370,19 @@ track(RunService.RenderStepped:Connect(function(dt)
     local pos = CONFIG.FOLLOW_MOUSE and UserInputService:GetMouseLocation() or (cam.ViewportSize / 2)
     root.Position = UDim2.fromOffset(pos.X, pos.Y)
 
-    -- target
+    -- target: the aimbot's pick wins, otherwise whatever is under the cursor
+    local aiming = aimEnabled and aimTarget ~= nil
     local model, hum, hitPos = hovered(cam, pos)
+    if aiming then
+        local aPart, aHum = liveTarget(aimTarget)
+        if aPart then model, hum, hitPos = aimTarget.Character, aHum, aPart.Position else aiming = false end
+    elseif focus then
+        model = nil
+    end
     if hum then
         watchHumanoid(hum)
-        if holding or fireT < 0.2 then K.engaged[hum] = now end -- you're shooting at it
+        if holding or fireT < 0.2 or aiming then K.engaged[hum] = now end -- you're shooting at it
     end
-    if focus then model = nil end
     lock = ease(lock, model and 1 or 0, 12, dt)
     if model and CONFIG.TARGET_INFO then
         local pl = Players:GetPlayerFromCharacter(model)
@@ -1255,6 +1392,12 @@ track(RunService.RenderStepped:Connect(function(dt)
     info.Text = infoText
     info.TextTransparency = ease(info.TextTransparency, (model and CONFIG.TARGET_INFO) and 0 or 1, 8, dt)
     info.TextStrokeTransparency = 0.4 + info.TextTransparency * 0.6
+
+    -- aim point flash
+    partFlash = partFlash + dt
+    partLabel.TextTransparency = math.clamp((partFlash - 0.45) / 0.25, 0, 1)
+    partLabel.TextStrokeTransparency = 0.45 + partLabel.TextTransparency * 0.55
+    partLabel.TextColor3 = sample(0.5):Lerp(HOT, lock)
 
     -- focus mode keeps only the rings, axes, beam and dot
     -- tiers fade in / out
@@ -1472,10 +1615,45 @@ track(RunService.RenderStepped:Connect(function(dt)
     waveStroke.Color = model and HOT or sample(0.5)
 end))
 
+-- ---------- AIMBOT LOOP ----------
+local AIM_STEP = "ArcaneSigilAimbot"
+RunService:BindToRenderStep(AIM_STEP, Enum.RenderPriority.Camera.Value + 1, function()
+    if killed or not aimEnabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local cursor = UserInputService:GetMouseLocation()
+
+    -- re-pick when we have nothing, or the lock has expired
+    if not aimTarget or not aimLockStart or (os.clock() - aimLockStart >= CONFIG.AIM_LOCK) then
+        aimTarget = pickAimTarget(cam, cursor)
+        aimLockStart = aimTarget and os.clock() or nil
+    end
+
+    local part = liveTarget(aimTarget)
+    if not part then
+        aimTarget, aimLockStart = nil, nil
+        hideAimDrawings()
+        return
+    end
+
+    if SnapLine then
+        local sp = cam:WorldToViewportPoint(part.Position)
+        SnapLine.From = cam.ViewportSize / 2
+        SnapLine.To = Vector2.new(sp.X, sp.Y)
+        SnapLine.Visible = true
+    end
+
+    cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, part.Position), CONFIG.AIM_SNAP)
+end)
+
 -- ---------- KILL ----------
 env.ArcaneSigilKill = function()
     if killed then return end
     killed = true
+    aimEnabled = false
+    pcall(function() RunService:UnbindFromRenderStep(AIM_STEP) end)
+    for _, d in ipairs(drawings) do pcall(function() d:Remove() end) end
+    table.clear(drawings)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     pcall(function() UserInputService.MouseIconEnabled = true end)
     pcall(function() gui:Destroy() end)
