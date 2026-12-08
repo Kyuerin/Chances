@@ -1,0 +1,1023 @@
+--[[
+    ARCANE SIGIL v2 — compass-star seal crosshair (smaller, prismatic)
+
+      • Eight-point compass star at the heart, bright aim dot in the middle
+      • Inner ring, eight forked staves (Vegvisir-style) turning slowly, glints between them
+      • Fine tick ring + faint outer ring, eight crescent moons drifting around it
+      • Vertical axis with diamonds and a horizontal beam of light = the actual crosshair
+        (both open up when you move / fire, like normal crosshair arms)
+      • Prism colours run top -> bottom (blue, violet, pink, orange, gold, green)
+      • Fire: staves kick, star flares, beam flashes longer, a ring bursts out
+      • On a target: the seal burns crimson, tightens, name / distance / HP underneath
+      • Hold fire: the seal winds up, spinning faster and faster the longer you hold,
+        glowing brighter; let go and it spins back down
+      • Faint outer rim with notches, soft glow on every stroke
+      • Focus mode ([): only rings, axes, beam and dot. Nothing moves near the centre.
+
+    KILL TIERS — every 5 kills the sigil evolves (max at 20):
+       0  Dormant       star, rings, axis, beam, ticks
+       5  Kindled       + forked staves and glints
+      10  Awakened      + crescent moons, outer rim, stronger glow
+      15  Ascendant     + two comets orbiting the rim
+      20  Transcendent  + crown of light rays, colours flow, everything blazes
+    Kills are read from the game's leaderstats (Kills / KOs / Eliminations) when it has them,
+    otherwise from creator tags / anything you were shooting at when it died.
+    Test keys:  = add a kill    - reset
+
+    AIMBOT — hold RMB: snaps the camera to the closest head near your cursor, inside the
+    FOV ring. Red snap line + head marker while aiming. Whatever the aimbot is on counts
+    as "engaged", so those kills feed the tiers, and the seal locks crimson onto it
+    (even in focus mode).
+
+    Keys:  Right Alt = show / hide      ] = next theme      [ = focus mode      End = remove
+           RMB (hold) = aimbot
+]]
+
+-- ======================= SETTINGS =======================
+local CONFIG = {
+    TOGGLE_KEY   = Enum.KeyCode.RightAlt,
+    THEME_KEY    = Enum.KeyCode.RightBracket,
+    FOCUS_KEY    = Enum.KeyCode.LeftBracket,
+    KILL_KEY     = Enum.KeyCode.End,
+    THEME        = "Prism",
+    FOCUS        = false,
+
+    FOLLOW_MOUSE = true,     -- false = always screen centre
+    HIDE_CURSOR  = true,
+    SCALE        = 1,        -- 1 = about 50px across (beam about 70px)
+    OPACITY      = 1,
+
+    BASE_GAP     = 7,        -- where the axis / beam start, when still
+    MOVE_SPREAD  = 4,
+    FIRE_KICK    = 3,
+    MAX_GAP      = 14,
+
+    GLOW         = 0.35,     -- soft coloured glow around every stroke (0 = off)
+    SOFTEN       = 0.22,     -- blend colours toward white (less "rainbow confetti", more light)
+    COLOR_SPREAD = 0.7,      -- how much of the theme gradient is used top -> bottom (1 = all of it)
+    SPIN_UP      = 3,        -- how fast holding the mouse winds the sigil up
+    MAX_SPIN     = 30,       -- top speed multiplier while holding
+
+    TARGET_INFO  = true,
+    TARGET_RANGE = 1500,
+
+    KILLS_PER_TIER = 5,
+    MAX_KILLS      = 20,
+    RESET_ON_DEATH = true,   -- true = it's a killstreak (dying resets it); false = counts all session
+    TEST_KILL_KEY  = Enum.KeyCode.Equals,
+    TEST_RESET_KEY = Enum.KeyCode.Minus,
+
+    -- aimbot
+    AIM_KEY      = Enum.UserInputType.MouseButton2, -- RMB
+    AIM_FOV      = 216,      -- diameter of the lock cone, in pixels
+    AIM_RANGE    = 600,      -- studs
+    AIM_LOCK     = 0.2,      -- seconds a target is held before re-picking
+    AIM_SNAP     = 1,        -- 1 = instant snap, lower = smooth
+    AIM_SHOW_FOV = true,     -- draw the faint lock ring while aiming
+}
+local TIER_NAMES = {"Dormant", "Kindled", "Awakened", "Ascendant", "Transcendent"}
+
+-- colour stops from the TOP of the sigil (0) to the BOTTOM (1)
+local THEMES = {
+    Prism = {
+        {0.00, Color3.fromRGB(90, 190, 255)}, {0.25, Color3.fromRGB(180, 120, 255)},
+        {0.50, Color3.fromRGB(255, 95, 170)}, {0.70, Color3.fromRGB(255, 150, 80)},
+        {0.85, Color3.fromRGB(245, 220, 90)}, {1.00, Color3.fromRGB(110, 235, 160)},
+    },
+    Arcane   = {{0, Color3.fromRGB(255, 220, 130)}, {0.5, Color3.fromRGB(200, 140, 255)}, {1, Color3.fromRGB(255, 200, 110)}},
+    Frost    = {{0, Color3.fromRGB(235, 250, 255)}, {0.5, Color3.fromRGB(120, 200, 255)}, {1, Color3.fromRGB(150, 160, 255)}},
+    Infernal = {{0, Color3.fromRGB(255, 230, 120)}, {0.5, Color3.fromRGB(255, 110, 50)}, {1, Color3.fromRGB(255, 50, 60)}},
+    Verdant  = {{0, Color3.fromRGB(220, 255, 160)}, {0.5, Color3.fromRGB(100, 240, 160)}, {1, Color3.fromRGB(60, 200, 210)}},
+}
+local THEME_ORDER = {"Prism", "Arcane", "Frost", "Infernal", "Verdant"}
+local HOT = Color3.fromRGB(255, 60, 85)
+-- ========================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local env = (type(getgenv) == "function" and getgenv()) or _G
+if env.HaloReticleKill then pcall(env.HaloReticleKill) end
+if env.ArcaneSigilKill then pcall(env.ArcaneSigilKill) end
+
+local player = Players.LocalPlayer
+local conns = {}
+local function track(c) table.insert(conns, c) return c end
+
+-- ---------- GUI BASE ----------
+local gui = Instance.new("ScreenGui")
+gui.Name = "ArcaneSigil"
+gui.IgnoreGuiInset = true
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 9999
+local okParent = pcall(function()
+    gui.Parent = (type(gethui) == "function" and gethui()) or game:GetService("CoreGui")
+end)
+if not okParent or not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
+
+local S = CONFIG.SCALE
+local root = Instance.new("Frame")
+root.AnchorPoint = Vector2.new(0.5, 0.5)
+root.Size = UDim2.fromOffset(0, 0)
+root.BackgroundTransparency = 1
+root.Parent = gui
+local rootScale = Instance.new("UIScale")
+rootScale.Parent = root
+
+-- rotation of each moving layer (degrees); colours are sampled from where a piece currently is
+local ROT = {fixed = 0, staves = 0, ticks = 0, moons = 0, rim = 0, rays = 0}
+local paint = {} -- {obj, prop, layer, x, y, alpha}
+local function addPaint(obj, prop, layer, x, y, alpha)
+    table.insert(paint, {obj = obj, prop = prop, layer = layer, x = x, y = y, alpha = alpha})
+end
+
+local function newGroup(z, parent)
+    local g = Instance.new("Frame")
+    g.AnchorPoint = Vector2.new(0.5, 0.5)
+    g.Size = UDim2.fromOffset(0, 0)
+    g.BackgroundTransparency = 1
+    g.ZIndex = z or 1
+    g.Parent = parent or root
+    local sc = Instance.new("UIScale")
+    sc.Parent = g
+    return g, sc
+end
+local function shadow(f, t)
+    local st = Instance.new("UIStroke")
+    st.Color = Color3.new(0, 0, 0)
+    st.Thickness = 1
+    st.Transparency = t or 0.75
+    st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    st.Parent = f
+end
+-- straight line (x, y in the parent's space; colour position = its midpoint)
+local function glowStroke(f)
+    local st = Instance.new("UIStroke")
+    st.Thickness = 1
+    st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    st.Parent = f
+    return st
+end
+local function line(parent, layer, x1, y1, x2, y2, thick, alpha, z)
+    local dx, dy = x2 - x1, y2 - y1
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Position = UDim2.fromOffset((x1 + x2) / 2, (y1 + y2) / 2)
+    f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + thick * 0.4, thick)
+    f.Rotation = math.deg(math.atan2(dy, dx))
+    f.BorderSizePixel = 0
+    f.ZIndex = z or 3
+    f.Parent = parent
+    addPaint(f, "BackgroundColor3", layer, (x1 + x2) / 2, (y1 + y2) / 2, alpha)
+    paint[#paint].glow = glowStroke(f) -- coloured halo instead of a black edge
+    return f
+end
+local function circle(parent, radius, thick, alpha, z)
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Size = UDim2.fromOffset(radius * 2, radius * 2)
+    f.BackgroundTransparency = 1
+    f.ZIndex = z or 2
+    f.Parent = parent
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = f
+    local st = Instance.new("UIStroke"); st.Thickness = thick; st.Parent = f
+    -- a ring spans every colour: give its stroke the top -> bottom gradient directly
+    local g = Instance.new("UIGradient"); g.Rotation = 90; g.Parent = st
+    -- bloom: a wider, faint copy of the ring behind it
+    local hf = Instance.new("Frame")
+    hf.AnchorPoint = Vector2.new(0.5, 0.5)
+    hf.Size = f.Size
+    hf.BackgroundTransparency = 1
+    hf.ZIndex = (z or 2) - 1
+    hf.Parent = parent
+    local hc = Instance.new("UICorner"); hc.CornerRadius = UDim.new(1, 0); hc.Parent = hf
+    local hs = Instance.new("UIStroke"); hs.Thickness = thick + 3; hs.Color = Color3.new(1, 1, 1); hs.Parent = hf
+    local hg = Instance.new("UIGradient"); hg.Rotation = 90; hg.Parent = hs
+    table.insert(paint, {obj = st, prop = "Color", ring = g, halo = hs, haloGrad = hg, alpha = alpha})
+    return f, st
+end
+local function diamond(parent, layer, x, y, size, filled, alpha, z)
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Position = UDim2.fromOffset(x, y)
+    f.Size = UDim2.fromOffset(size, size)
+    f.Rotation = 45
+    f.BorderSizePixel = 0
+    f.ZIndex = z or 4
+    f.Parent = parent
+    if filled then
+        addPaint(f, "BackgroundColor3", layer, x, y, alpha)
+        paint[#paint].glow = glowStroke(f)
+    else
+        f.BackgroundTransparency = 1
+        local st = Instance.new("UIStroke"); st.Thickness = 1; st.Parent = f
+        addPaint(st, "Color", layer, x, y, alpha)
+    end
+    return f
+end
+
+-- ---------- RADII (pixels at SCALE 1) ----------
+local R_STAR_L, R_STAR_S = 6 * S, 3.2 * S
+local R_A, R_B = 8 * S, 13 * S
+local R_STAFF = 17.5 * S
+local R_TICK, R_OUTER = 20 * S, 21.5 * S
+local R_MOON = 24 * S
+local R_AXIS = 28 * S
+local R_BEAM = 36 * S
+local R_RIM = 27 * S    -- the faint outer rim
+local R_COLOR = 28 * S -- the colour gradient spans this far up / down
+
+-- ---------- LAYERS ----------
+local glowLayer = newGroup(1)
+local fixed = newGroup(2)
+local starG, starScale = newGroup(4)
+local stavesG = newGroup(3)
+local ticksG = newGroup(2)
+local moonsG = newGroup(2)
+local rimG = newGroup(2)
+
+-- soft core glow
+local coreGlow = Instance.new("Frame")
+coreGlow.AnchorPoint = Vector2.new(0.5, 0.5)
+coreGlow.BorderSizePixel = 0
+coreGlow.Parent = glowLayer
+do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = coreGlow end
+
+-- eight-point star (each tip joined to the two base points beside it)
+for i = 0, 7 do
+    local a = math.rad(i * 45 - 90)
+    local long = i % 2 == 0
+    local rt = long and R_STAR_L or R_STAR_S
+    local tip = Vector2.new(math.cos(a) * rt, math.sin(a) * rt)
+    local w = (long and 1.3 or 1.1) * S
+    for _, side in ipairs({-1, 1}) do
+        local b = a + side * math.rad(22.5)
+        local base = Vector2.new(math.cos(b) * w, math.sin(b) * w)
+        line(starG, "fixed", base.X, base.Y, tip.X, tip.Y, 1, long and 0.9 or 0.5, 5)
+    end
+end
+local dot = Instance.new("Frame")
+dot.AnchorPoint = Vector2.new(0.5, 0.5)
+dot.Size = UDim2.fromOffset(2 * S, 2 * S)
+dot.BorderSizePixel = 0
+dot.BackgroundColor3 = Color3.new(1, 1, 1)
+dot.ZIndex = 9
+dot.Parent = root
+shadow(dot, 0.3)
+
+-- rings
+circle(fixed, R_A, 1, 0.45)
+circle(fixed, R_B, 1, 0.75)
+circle(fixed, R_OUTER, 1, 0.22)
+
+local tierMark = #paint -- everything from here to the end of the staves is tier 1
+-- glints between the staves
+local sparks = {}
+for i = 0, 7 do
+    local a = math.rad(i * 45)
+    local r = (R_A + R_B) / 2
+    local x, y = math.cos(a) * r, math.sin(a) * r
+    local h = line(stavesG, "staves", x - 1 * S, y, x + 1 * S, y, 1, 0.45, 4)
+    local v = line(stavesG, "staves", x, y - 1 * S, x, y + 1 * S, 1, 0.45, 4)
+    table.insert(sparks, {h = h, v = v, phase = i * 0.8})
+end
+
+-- eight staves outside the inner ring, each with a different end
+local STAFF_ENDS = {"fork", "bar", "trident", "hook", "fork", "bar", "trident", "hook"}
+for i = 0, 7 do
+    local a = math.rad(i * 45 + 22.5)
+    local holder = Instance.new("Frame")
+    holder.AnchorPoint = Vector2.new(0.5, 0.5)
+    holder.Size = UDim2.fromOffset(0, 0)
+    holder.BackgroundTransparency = 1
+    holder.Rotation = math.deg(a)
+    holder.Parent = stavesG
+    -- built along +X; coloured by where the staff's middle sits in the layer
+    local ox, oy = math.cos(a) * (R_B + R_STAFF) / 2, math.sin(a) * (R_B + R_STAFF) / 2
+    local function sl(x1, y1, x2, y2, al)
+        local f = line(holder, "staves", x1, y1, x2, y2, 1, al, 4)
+        paint[#paint].x, paint[#paint].y = ox, oy
+        return f
+    end
+    sl(R_B + 1 * S, 0, R_STAFF, 0, 0.6)
+    local e, k = STAFF_ENDS[i + 1], 1.3 * S
+    if e == "fork" then
+        sl(R_STAFF, 0, R_STAFF + k, -k, 0.6); sl(R_STAFF, 0, R_STAFF + k, k, 0.6)
+    elseif e == "bar" then
+        sl(R_STAFF, -k, R_STAFF, k, 0.6); sl(R_STAFF - 2 * S, -k * 0.7, R_STAFF - 2 * S, k * 0.7, 0.4)
+    elseif e == "trident" then
+        sl(R_STAFF - k, -k, R_STAFF - k, k, 0.55)
+        sl(R_STAFF - k, -k, R_STAFF + 0.6 * k, -k, 0.55); sl(R_STAFF - k, k, R_STAFF + 0.6 * k, k, 0.55)
+    else -- hook
+        sl(R_STAFF, 0, R_STAFF - k, -k, 0.6); sl(R_STAFF - 2.4 * S, 0, R_STAFF - 2.4 * S - k * 0.8, k, 0.4)
+    end
+end
+
+for i = tierMark + 1, #paint do paint[i].tl = 1 end
+-- fine tick ring
+for i = 0, 23 do
+    local a = math.rad(i * 15)
+    local long = i % 3 == 0
+    local r1 = R_TICK - (long and 1.8 or 0.9) * S
+    line(ticksG, "ticks", math.cos(a) * r1, math.sin(a) * r1, math.cos(a) * R_TICK, math.sin(a) * R_TICK, 1, long and 0.35 or 0.15, 2)
+end
+
+tierMark = #paint
+-- crescent moons (half rings, lit side facing out)
+for i = 0, 7 do
+    local a = i * 45 + 22.5
+    local x, y = math.cos(math.rad(a)) * R_MOON, math.sin(math.rad(a)) * R_MOON
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Position = UDim2.fromOffset(x, y)
+    f.Size = UDim2.fromOffset(2.8 * S, 2.8 * S)
+    f.BackgroundTransparency = 1
+    f.ZIndex = 3
+    f.Parent = moonsG
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = f
+    local st = Instance.new("UIStroke"); st.Thickness = 1; st.Parent = f
+    local g = Instance.new("UIGradient")
+    g.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.45, 0),
+        NumberSequenceKeypoint.new(0.55, 1), NumberSequenceKeypoint.new(1, 1),
+    })
+    g.Rotation = a - 180
+    g.Parent = st
+    addPaint(st, "Color", "moons", x, y, 0.55)
+end
+
+-- faint outer rim with four small notches (it spins with the rest when you hold fire)
+circle(rimG, R_RIM, 1, 0.2)
+for i = 0, 3 do
+    local a = math.rad(i * 90 + 45)
+    local r1, r2 = R_RIM - 1.6 * S, R_RIM + 1.6 * S
+    line(rimG, "rim", math.cos(a) * r1, math.sin(a) * r1, math.cos(a) * r2, math.sin(a) * r2, 1, 0.4, 3)
+end
+
+for i = tierMark + 1, #paint do paint[i].tl = 2 end -- moons + rim are tier 2
+
+-- tier 4: a crown of light rays outside the rim
+local R_RAY = 30 * S
+local raysG = newGroup(2)
+local rays = {}
+tierMark = #paint
+for i = 0, 15 do
+    local a = math.rad(i * 22.5 + 11.25)
+    local f = line(raysG, "rays", math.cos(a) * R_RAY, math.sin(a) * R_RAY, math.cos(a) * (R_RAY + 3 * S), math.sin(a) * (R_RAY + 3 * S), 1, 0.45, 2)
+    table.insert(rays, {f = f, phase = i * 0.7})
+end
+for i = tierMark + 1, #paint do paint[i].tl = 4 end
+
+-- tier 3: two comets running along the rim
+local comets = {}
+for m = 1, 2 do
+    local trail = {}
+    for t = 1, 8 do
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.BorderSizePixel = 0
+        f.ZIndex = 4
+        f.Parent = root
+        local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = f
+        trail[t] = f
+    end
+    comets[m] = {trail = trail, phase = (m - 1) * math.pi}
+end
+
+-- progress pips (kills toward the next tier), lower-left of the seal
+local pips = {}
+for i = 1, 5 do
+    local a = math.rad(112 + (i - 1) * 9)
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Position = UDim2.fromOffset(math.cos(a) * (R_RIM + 4.5 * S), math.sin(a) * (R_RIM + 4.5 * S))
+    f.Size = UDim2.fromOffset(2.6 * S, 2.6 * S)
+    f.Rotation = 45
+    f.BorderSizePixel = 0
+    f.ZIndex = 6
+    f.Parent = root
+    shadow(f, 0.55)
+    pips[i] = f
+end
+
+-- kill tick: a quick X burst at the centre
+local killX = {}
+for k = 0, 3 do
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.BorderSizePixel = 0
+    f.BackgroundColor3 = Color3.new(1, 1, 1)
+    f.BackgroundTransparency = 1
+    f.ZIndex = 10
+    f.Parent = root
+    killX[k + 1] = {f = f, ang = 45 + k * 90}
+end
+
+-- ascension burst ring
+local burst = Instance.new("Frame")
+burst.AnchorPoint = Vector2.new(0.5, 0.5)
+burst.BackgroundTransparency = 1
+burst.ZIndex = 7
+burst.Parent = root
+do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = burst end
+local burstStroke = Instance.new("UIStroke"); burstStroke.Transparency = 1; burstStroke.Parent = burst
+
+-- crosshair arms: vertical axis (top / bottom) and a horizontal light beam (left / right)
+local arms = {}
+local function makeArm(dir, isBeam)
+    local holder = Instance.new("Frame")
+    holder.AnchorPoint = Vector2.new(0.5, 0.5)
+    holder.Size = UDim2.fromOffset(0, 0)
+    holder.BackgroundTransparency = 1
+    holder.ZIndex = 6
+    holder.Rotation = math.deg(math.atan2(dir.Y, dir.X))
+    holder.Parent = root
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0, 0.5)
+    f.BorderSizePixel = 0
+    f.ZIndex = 6
+    f.Parent = holder
+    shadow(f, 0.7)
+    if isBeam then -- bright near the centre, fading out to the tip
+        local g = Instance.new("UIGradient")
+        g.Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.55, 0.15), NumberSequenceKeypoint.new(1, 1),
+        })
+        g.Parent = f
+    end
+    local glow
+    if isBeam then
+        glow = Instance.new("Frame")
+        glow.AnchorPoint = Vector2.new(0, 0.5)
+        glow.BorderSizePixel = 0
+        glow.ZIndex = 5
+        glow.Parent = holder
+        local gg = Instance.new("UIGradient")
+        gg.Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.55), NumberSequenceKeypoint.new(1, 1)})
+        gg.Parent = glow
+        local gc = Instance.new("UICorner"); gc.CornerRadius = UDim.new(1, 0); gc.Parent = glow
+    end
+    addPaint(f, "BackgroundColor3", "fixed", dir.X * R_AXIS * 0.6, dir.Y * R_AXIS * 0.6, 1)
+    if glow then addPaint(glow, "BackgroundColor3", "fixed", dir.X * R_AXIS * 0.6, dir.Y * R_AXIS * 0.6, 1) end
+    table.insert(arms, {holder = holder, f = f, glow = glow, beam = isBeam})
+end
+makeArm(Vector2.new(0, -1), false)
+makeArm(Vector2.new(0, 1), false)
+makeArm(Vector2.new(-1, 0), true)
+makeArm(Vector2.new(1, 0), true)
+
+-- diamonds along the vertical axis, glints at its tips
+local tipGlints = {}
+for _, sgn in ipairs({-1, 1}) do
+    diamond(fixed, "fixed", 0, sgn * R_STAFF, 3.6 * S, false, 0.7, 5)
+    diamond(fixed, "fixed", 0, sgn * (R_STAFF + 3 * S), 2.2 * S, false, 0.45, 5)
+    diamond(fixed, "fixed", 0, sgn * R_AXIS, 2.4 * S, true, 1, 7)
+    local y = sgn * R_AXIS
+    local h = line(fixed, "fixed", -2.5 * S, y, 2.5 * S, y, 1, 0.9, 8)
+    local v = line(fixed, "fixed", 0, y - 2.5 * S, 0, y + 2.5 * S, 1, 0.9, 8)
+    table.insert(tipGlints, {h = h, v = v, phase = sgn})
+end
+-- open diamonds where the beam crosses the outer ring
+for _, sgn in ipairs({-1, 1}) do
+    diamond(fixed, "fixed", sgn * R_OUTER, 0, 2.6 * S, false, 0.6, 6)
+end
+
+-- shockwave on fire
+local wave = Instance.new("Frame")
+wave.AnchorPoint = Vector2.new(0.5, 0.5)
+wave.BackgroundTransparency = 1
+wave.ZIndex = 6
+wave.Parent = root
+do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = wave end
+local waveStroke = Instance.new("UIStroke"); waveStroke.Parent = wave
+
+-- target info
+local info = Instance.new("TextLabel")
+info.AnchorPoint = Vector2.new(0.5, 0)
+info.Size = UDim2.fromOffset(260, 14)
+info.Position = UDim2.fromOffset(0, R_AXIS + 6 * S)
+info.BackgroundTransparency = 1
+info.Font = Enum.Font.Garamond
+info.TextSize = 14
+info.TextColor3 = Color3.new(1, 1, 1)
+info.TextStrokeTransparency = 0.4
+info.TextTransparency = 1
+info.ZIndex = 9
+info.Parent = root
+
+local rank = Instance.new("TextLabel")
+rank.AnchorPoint = Vector2.new(0.5, 1)
+rank.Size = UDim2.fromOffset(260, 16)
+rank.Position = UDim2.fromOffset(0, -(R_RIM + 10 * S))
+rank.BackgroundTransparency = 1
+rank.Font = Enum.Font.Garamond
+rank.TextSize = 16
+rank.TextColor3 = Color3.new(1, 1, 1)
+rank.TextStrokeTransparency = 0.35
+rank.TextTransparency = 1
+rank.ZIndex = 10
+rank.Parent = root
+
+-- ---------- STATE ----------
+local stops = THEMES[CONFIG.THEME] or THEMES.Prism
+local themeIndex = table.find(THEME_ORDER, CONFIG.THEME) or 1
+local visible, killed = true, false
+local born = os.clock()
+local gap, recoil, lock = CONFIG.BASE_GAP, 0, 0
+local fireT, holding = 10, false
+local holdStart, charge = 0, 0
+
+-- ---------- KILLS ----------
+local K = {
+    count = 0, tier = 0,
+    tierA = {[1] = 0, [2] = 0, [3] = 0, [4] = 0}, -- how visible each tier's pieces are (eased)
+    killT = 10, ascendT = 10, rankT = 10, rankText = "",
+    source = "auto",
+    counted = setmetatable({}, {__mode = "k"}),
+    engaged = setmetatable({}, {__mode = "k"}),
+    watched = setmetatable({}, {__mode = "k"}),
+}
+local function showRank(text)
+    K.rankText, K.rankT = text, 0
+end
+local function addKill(n)
+    local before = K.tier
+    K.count = math.min(K.count + (n or 1), CONFIG.MAX_KILLS)
+    K.tier = math.min(math.floor(K.count / CONFIG.KILLS_PER_TIER), #TIER_NAMES - 1)
+    K.killT = 0
+    if K.tier > before then
+        K.ascendT = 0
+        showRank("— " .. TIER_NAMES[K.tier + 1]:upper() .. " —")
+    end
+end
+local function resetKills(text)
+    if K.count == 0 then return end
+    K.count, K.tier = 0, 0
+    showRank(text or "— the sigil fades —")
+end
+-- did WE kill this humanoid? (creator tag, or we were shooting at it in the last 2.5s)
+local function watchHumanoid(h)
+    if K.watched[h] then return end
+    K.watched[h] = true
+    local function check()
+        if K.counted[h] or h.Health > 0 or K.source == "leaderstats" then return end
+        local tag = h:FindFirstChild("creator")
+        local mine = tag and tag:IsA("ObjectValue") and tag.Value == player
+        local recent = K.engaged[h] and os.clock() - K.engaged[h] < 2.5
+        if mine or recent then
+            K.counted[h] = true
+            addKill(1)
+        end
+    end
+    track(h.Died:Connect(check))
+    track(h.HealthChanged:Connect(function(v) if v <= 0 then check() end end))
+end
+-- the game's own kill counter, if it has one
+local function hookStat(v)
+    if K.statConn or not (v:IsA("IntValue") or v:IsA("NumberValue")) then return end
+    local n = v.Name:lower()
+    local isKill = (n:find("kill") or n:find("elim") or n:find("frag") or n:find("takedown") or n == "ko" or n == "kos")
+    if not isKill or n:find("death") or n:find("streak") then return end
+    K.source = "leaderstats"
+    local last = v.Value
+    K.statConn = track(v.Changed:Connect(function(new)
+        if type(new) == "number" and new > last then addKill(new - last) end
+        last = new
+    end))
+end
+local function scanStats(ls)
+    for _, v in ipairs(ls:GetChildren()) do hookStat(v) end
+    track(ls.ChildAdded:Connect(hookStat))
+end
+do
+    local ls = player:FindFirstChild("leaderstats")
+    if ls then scanStats(ls) end
+    track(player.ChildAdded:Connect(function(c) if c.Name == "leaderstats" then scanStats(c) end end))
+    -- other players' characters: watch for creator-tag kills even if they weren't under the sigil
+    local function watchChar(c)
+        local h = c:WaitForChild("Humanoid", 5)
+        if h then watchHumanoid(h) end
+    end
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= player then
+            if pl.Character then task.spawn(watchChar, pl.Character) end
+            track(pl.CharacterAdded:Connect(watchChar))
+        end
+    end
+    track(Players.PlayerAdded:Connect(function(pl) track(pl.CharacterAdded:Connect(watchChar)) end))
+    -- your own death resets the streak
+    local function hookMe(c)
+        local h = c:WaitForChild("Humanoid", 5)
+        if h then track(h.Died:Connect(function() if CONFIG.RESET_ON_DEATH then resetKills() end end)) end
+    end
+    if player.Character then task.spawn(hookMe, player.Character) end
+    track(player.CharacterAdded:Connect(hookMe))
+end
+local infoText = ""
+
+local function ease(cur, target, rate, dt) return cur + (target - cur) * (1 - math.exp(-rate * dt)) end
+local function sample(t)
+    t = math.clamp(0.5 + (t - 0.5) * CONFIG.COLOR_SPREAD, 0, 1)
+    for i = 1, #stops - 1 do
+        local a, b = stops[i], stops[i + 1]
+        if t <= b[1] then return a[2]:Lerp(b[2], (t - a[1]) / math.max(b[1] - a[1], 1e-3)) end
+    end
+    return stops[#stops][2]
+end
+local rawSample = sample
+sample = function(t) return rawSample(t):Lerp(Color3.new(1, 1, 1), CONFIG.SOFTEN) end
+local function ringSequence(lockAmt)
+    local kps = {}
+    for i = 0, 6 do
+        local t = i / 6
+        table.insert(kps, ColorSequenceKeypoint.new(t, sample(t):Lerp(HOT, lockAmt)))
+    end
+    return ColorSequence.new(kps)
+end
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+local function hovered(cam, pos)
+    local ray = cam:ViewportPointToRay(pos.X, pos.Y)
+    rayParams.FilterDescendantsInstances = {player.Character}
+    local hit = workspace:Raycast(ray.Origin, ray.Direction * CONFIG.TARGET_RANGE, rayParams)
+    if not hit then return nil end
+    local inst = hit.Instance
+    for _ = 1, 6 do
+        if not inst or inst == workspace then break end
+        if inst:IsA("Model") then
+            local hum = inst:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then return inst, hum, hit.Position end
+        end
+        inst = inst.Parent
+    end
+    return nil
+end
+
+-- ---------- AIMBOT ----------
+local aimEnabled = false
+local aimTarget = nil
+local aimLockStart = nil
+
+local drawings = {}
+local SnapLine, HeadDot, FovRing
+local function mkDrawing(class, props)
+    local ok, obj = pcall(function() return Drawing.new(class) end)
+    if not ok or not obj then return nil end
+    for k, v in pairs(props) do pcall(function() obj[k] = v end) end
+    table.insert(drawings, obj)
+    return obj
+end
+SnapLine = mkDrawing("Line", {Color = Color3.fromRGB(255, 0, 0), Thickness = 2, Transparency = 0.15, Visible = false})
+HeadDot = mkDrawing("Circle", {Color = Color3.fromRGB(255, 0, 0), Thickness = 2, NumSides = 32, Radius = 5, Filled = false, Visible = false})
+if CONFIG.AIM_SHOW_FOV then
+    FovRing = mkDrawing("Circle", {Color = Color3.fromRGB(255, 70, 95), Thickness = 1, NumSides = 64,
+        Radius = CONFIG.AIM_FOV / 2, Filled = false, Transparency = 0.55, Visible = false})
+end
+
+local function hideAimDrawings()
+    if SnapLine then SnapLine.Visible = false end
+    if HeadDot then HeadDot.Visible = false end
+    if FovRing then FovRing.Visible = false end
+end
+
+local function liveHead(pl)
+    if not pl or not pl.Character then return nil end
+    local hum = pl.Character:FindFirstChildOfClass("Humanoid")
+    local head = pl.Character:FindFirstChild("Head")
+    if not hum or not head or hum.Health <= 0 then return nil end
+    return head, hum
+end
+
+-- closest live head to the cursor, inside the FOV ring and range
+local function pickAimTarget(cam, cursor)
+    local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if not me then return nil end
+    local centre = cam.ViewportSize / 2
+    local best, bestDist = nil, math.huge
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= player then
+            local head = liveHead(pl)
+            if head then
+                local sp, onScreen = cam:WorldToViewportPoint(head.Position)
+                local p = Vector2.new(sp.X, sp.Y)
+                if sp.Z > 0 and onScreen
+                    and (p - centre).Magnitude <= CONFIG.AIM_FOV / 2
+                    and (head.Position - me.Position).Magnitude <= CONFIG.AIM_RANGE then
+                    local d = (p - cursor).Magnitude
+                    if d < bestDist then best, bestDist = pl, d end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- ---------- INPUT ----------
+track(UserInputService.InputBegan:Connect(function(input, gp)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        holding = true
+        holdStart = os.clock()
+        recoil = math.min(recoil + CONFIG.FIRE_KICK, CONFIG.MAX_GAP)
+        fireT = 0
+        return
+    end
+    if input.UserInputType == CONFIG.AIM_KEY then
+        aimEnabled = true
+        aimTarget, aimLockStart = nil, nil
+        return
+    end
+    if gp then return end
+    if input.KeyCode == CONFIG.TOGGLE_KEY then
+        visible = not visible
+        gui.Enabled = visible
+        if not visible then UserInputService.MouseIconEnabled = true end
+    elseif input.KeyCode == CONFIG.THEME_KEY then
+        themeIndex = themeIndex % #THEME_ORDER + 1
+        stops = THEMES[THEME_ORDER[themeIndex]]
+        infoText = "— " .. THEME_ORDER[themeIndex] .. " —"
+        info.TextTransparency = 0
+    elseif input.KeyCode == CONFIG.FOCUS_KEY then
+        CONFIG.FOCUS = not CONFIG.FOCUS
+        infoText = CONFIG.FOCUS and "— focus —" or "— full sigil —"
+        info.TextTransparency = 0
+    elseif input.KeyCode == CONFIG.TEST_KILL_KEY then
+        addKill(1)
+    elseif input.KeyCode == CONFIG.TEST_RESET_KEY then
+        resetKills("— reset —")
+    elseif input.KeyCode == CONFIG.KILL_KEY then
+        env.ArcaneSigilKill()
+    end
+end))
+track(UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then holding = false end
+    if input.UserInputType == CONFIG.AIM_KEY then
+        aimEnabled = false
+        aimTarget, aimLockStart = nil, nil
+        hideAimDrawings()
+    end
+end))
+
+-- ---------- RENDER ----------
+track(RunService.RenderStepped:Connect(function(dt)
+    if killed or not visible then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local now = os.clock()
+    local intro = math.clamp((now - born) / 1.0, 0, 1)
+    intro = 1 - (1 - intro) ^ 3
+    if CONFIG.HIDE_CURSOR then UserInputService.MouseIconEnabled = false end
+    local focus = CONFIG.FOCUS
+
+    local pos = CONFIG.FOLLOW_MOUSE and UserInputService:GetMouseLocation() or (cam.ViewportSize / 2)
+    root.Position = UDim2.fromOffset(pos.X, pos.Y)
+
+    -- target: the aimbot's pick wins, otherwise whatever is under the cursor
+    local aiming = aimEnabled and aimTarget ~= nil
+    local model, hum, hitPos = hovered(cam, pos)
+    if aiming then
+        local aHead, aHum = liveHead(aimTarget)
+        if aHead then model, hum, hitPos = aimTarget.Character, aHum, aHead.Position else aiming = false end
+    elseif focus then
+        model = nil
+    end
+    if hum then
+        watchHumanoid(hum)
+        if holding or fireT < 0.2 or aiming then K.engaged[hum] = now end -- you're shooting at it
+    end
+    lock = ease(lock, model and 1 or 0, 12, dt)
+    if model and CONFIG.TARGET_INFO then
+        local pl = Players:GetPlayerFromCharacter(model)
+        infoText = string.format("%s  ·  %d st  ·  %d%%", pl and pl.DisplayName or model.Name,
+            math.floor((hitPos - cam.CFrame.Position).Magnitude), math.floor(hum.Health / math.max(hum.MaxHealth, 1) * 100))
+    end
+    info.Text = infoText
+    info.TextTransparency = ease(info.TextTransparency, (model and CONFIG.TARGET_INFO) and 0 or 1, 8, dt)
+    info.TextStrokeTransparency = 0.4 + info.TextTransparency * 0.6
+
+    -- focus mode keeps only the rings, axes, beam and dot
+    -- tiers fade in / out
+    for t = 1, 4 do K.tierA[t] = ease(K.tierA[t], K.tier >= t and 1 or 0, 5, dt) end
+    K.killT, K.ascendT, K.rankT = K.killT + dt, K.ascendT + dt, K.rankT + dt
+    starG.Visible, stavesG.Visible, moonsG.Visible = not focus, not focus and K.tierA[1] > 0.01, not focus and K.tierA[2] > 0.01
+    ticksG.Visible, wave.Visible, glowLayer.Visible = not focus, not focus, not focus
+    rimG.Visible, raysG.Visible = K.tierA[2] > 0.01, not focus and K.tierA[4] > 0.01
+
+    -- spread
+    local speed = 0
+    local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        local v = hrp.AssemblyLinearVelocity
+        speed = math.clamp(Vector2.new(v.X, v.Z).Magnitude / 16, 0, 1.6)
+    end
+    if holding then recoil = math.min(recoil + dt * 6, CONFIG.MAX_GAP) end
+    recoil = ease(recoil, 0, 6, dt)
+    local wantGap = focus and CONFIG.BASE_GAP or (CONFIG.BASE_GAP + speed * CONFIG.MOVE_SPREAD + recoil - lock * 1.5)
+    gap = ease(gap, math.clamp(wantGap, 4, CONFIG.MAX_GAP), 16, dt)
+
+    fireT = fireT + dt
+    local pulse = focus and 0 or math.max(0, 1 - fireT / 0.25) ^ 2
+    local ascend = math.max(0, 1 - K.ascendT / 0.8)
+    pulse = math.max(pulse, focus and 0 or ascend)
+
+    -- wind-up: the longer you hold, the faster it spins (accelerates, then eases back down)
+    if holding then
+        local held = now - holdStart
+        charge = ease(charge, math.min(held ^ 1.4 * CONFIG.SPIN_UP, CONFIG.MAX_SPIN), 6, dt)
+    else
+        charge = ease(charge, 0, 2.5, dt)
+    end
+    local wound = math.clamp(charge / CONFIG.MAX_SPIN, 0, 1) -- 0..1, drives the extra glow
+
+    -- motion
+    local haste = 1 + lock * 2 + pulse * 5 + charge
+    if not focus then
+        ROT.staves = (ROT.staves + dt * 18 * haste) % 360
+        ROT.ticks = (ROT.ticks - dt * 9 * haste) % 360
+        ROT.moons = (ROT.moons + dt * 5 * haste) % 360
+        ROT.rim = (ROT.rim - dt * 6 * haste) % 360
+        ROT.rays = (ROT.rays + dt * 4 * haste) % 360
+    end
+    raysG.Rotation = ROT.rays
+    rimG.Rotation = ROT.rim
+    stavesG.Rotation = ROT.staves + (1 - intro) * 90
+    ticksG.Rotation = ROT.ticks - (1 - intro) * 60
+    moonsG.Rotation = ROT.moons
+    local breathe = 0.5 + 0.5 * math.sin(now * 2)
+    starScale.Scale = 1 + pulse * 0.35 + wound * 0.2 + (focus and 0 or breathe * 0.04)
+    rootScale.Scale = intro * (1 - lock * 0.1 + pulse * 0.05)
+
+    -- colours: each piece takes the colour of the height it's currently at
+    local fade = CONFIG.OPACITY * intro
+    local ringSeq = ringSequence(lock)
+    local tierGlow = 0.55 + 0.3 * K.tier -- Dormant 0.55x ... Transcendent 1.75x
+    local glowAmt = math.clamp(CONFIG.GLOW * tierGlow * (1 + wound * 1.2 + pulse) * (focus and 0.5 or 1), 0, 0.9)
+    local flow = K.tierA[4]
+    for _, p in ipairs(paint) do
+        local a = p.alpha * fade * (p.tl and K.tierA[p.tl] or 1)
+        if p.ring then
+            p.obj.Color = Color3.new(1, 1, 1)
+            p.ring.Color = ringSeq
+            p.halo.Transparency = 1 - a * glowAmt * 0.55
+            p.haloGrad.Color = ringSeq
+        else
+            local r = math.rad(ROT[p.layer] or 0)
+            local y = p.x * math.sin(r) + p.y * math.cos(r)
+            local t = (y / R_COLOR + 1) / 2
+            if flow > 0 then t = t + flow * 0.22 * math.sin(now * 1.8 + y * 0.25) end -- colours flow at max tier
+            local col = sample(t):Lerp(HOT, lock)
+            p.obj[p.prop] = col
+            if p.glow then
+                p.glow.Color = col
+                p.glow.Transparency = 1 - a * glowAmt * 0.45
+            end
+        end
+        if p.prop == "Color" then p.obj.Transparency = 1 - a else p.obj.BackgroundTransparency = 1 - a end
+    end
+
+    -- crosshair arms
+    for _, arm in ipairs(arms) do
+        local inner = gap * S
+        local outer = arm.beam and (R_BEAM * (1 + pulse * 0.25)) or (R_AXIS - 1.5 * S)
+        local len = math.max(outer - inner, 2)
+        arm.f.Position = UDim2.fromOffset(inner, 0)
+        arm.f.Size = UDim2.fromOffset(len, 1 * S)
+        if arm.glow then
+            arm.glow.Position = UDim2.fromOffset(inner, 0)
+            arm.glow.Size = UDim2.fromOffset(len * 0.7, (2.5 + pulse * 2) * S)
+            arm.glow.BackgroundTransparency = 1 - (0.28 + pulse * 0.4) * fade * (focus and 0 or 1)
+        end
+    end
+
+    -- glints twinkle
+    for _, g in ipairs(sparks) do
+        local L = (0.8 + (0.5 + 0.5 * math.sin(now * 3 + g.phase)) * 1.4 + pulse * 1) * S
+        g.h.Size = UDim2.fromOffset(L, 1); g.v.Size = UDim2.fromOffset(L, 1)
+    end
+    for _, g in ipairs(tipGlints) do
+        local L = (2.5 + (0.5 + 0.5 * math.sin(now * 2.4 + g.phase)) * 3 + pulse * 3) * S
+        g.h.Size = UDim2.fromOffset(L, 1); g.v.Size = UDim2.fromOffset(L, 1)
+    end
+
+    -- tier 4 rays pulse
+    for _, ry in ipairs(rays) do
+        local L = (2 + (0.5 + 0.5 * math.sin(now * 3 + ry.phase)) * 4 + pulse * 3) * S
+        ry.f.Size = UDim2.fromOffset(L, 1)
+    end
+    -- tier 3 comets along the rim
+    local cA = focus and 0 or K.tierA[3]
+    for _, cm in ipairs(comets) do
+        for t, f in ipairs(cm.trail) do
+            f.Visible = cA > 0.01
+            if cA > 0.01 then
+                local a = now * (1.6 + charge * 0.15) + cm.phase - (t - 1) * 0.12
+                local x, y = math.cos(a) * R_RIM, math.sin(a) * R_RIM
+                f.Position = UDim2.fromOffset(x, y)
+                local sz = (2 - (t - 1) * 0.2) * S
+                f.Size = UDim2.fromOffset(sz, sz)
+                f.BackgroundColor3 = t == 1 and Color3.new(1, 1, 1) or sample((y / R_COLOR + 1) / 2)
+                f.BackgroundTransparency = 1 - (1 - (t - 1) / 8) * 0.9 * fade * cA
+            end
+        end
+    end
+    -- progress pips
+    local into = K.count % CONFIG.KILLS_PER_TIER
+    local maxed = K.count >= CONFIG.MAX_KILLS
+    for i, f in ipairs(pips) do
+        local lit = maxed or i <= into
+        f.BackgroundColor3 = maxed and sample((math.sin(now * 2 + i) + 1) / 2) or (lit and sample(0.5) or Color3.new(1, 1, 1))
+        f.BackgroundTransparency = 1 - (lit and 0.95 or 0.22) * fade
+        f.Visible = CONFIG.KILLS_PER_TIER >= i
+    end
+    -- kill tick
+    local kt = math.clamp(K.killT / 0.3, 0, 1)
+    for _, x in ipairs(killX) do
+        local a = math.rad(x.ang)
+        local d = (4 + kt * 6) * S
+        x.f.Position = UDim2.fromOffset(math.cos(a) * d, math.sin(a) * d)
+        x.f.Rotation = x.ang
+        x.f.Size = UDim2.fromOffset((5 - kt * 2) * S, 1.5 * S)
+        x.f.BackgroundTransparency = kt
+    end
+    -- ascension burst + rank text
+    local at = math.clamp(K.ascendT / 0.7, 0, 1)
+    local br = (R_B + at * 30 * S)
+    burst.Size = UDim2.fromOffset(br * 2, br * 2)
+    burstStroke.Thickness = 3 * (1 - at) + 0.5
+    burstStroke.Color = sample(at)
+    burstStroke.Transparency = at
+    rank.Text = K.rankText
+    rank.TextColor3 = sample(0.5):Lerp(Color3.new(1, 1, 1), 0.5)
+    rank.TextTransparency = math.clamp((K.rankT - 1.6) / 0.6, 0, 1)
+    rank.TextStrokeTransparency = 0.35 + rank.TextTransparency * 0.65
+
+    -- core glow + shockwave
+    local gs = (7 + breathe * 3 + pulse * 7 + wound * 8) * S
+    coreGlow.Size = UDim2.fromOffset(gs, gs)
+    coreGlow.BackgroundColor3 = sample(0.5):Lerp(HOT, lock)
+    coreGlow.BackgroundTransparency = 1 - (0.1 + breathe * 0.05 + pulse * 0.25 + wound * 0.2) * fade
+    local wt = math.clamp(fireT / 0.35, 0, 1)
+    local wr = R_A + wt * (R_OUTER + 6 * S - R_A)
+    wave.Size = UDim2.fromOffset(wr * 2, wr * 2)
+    waveStroke.Thickness = 1.5 * (1 - wt) + 0.4
+    waveStroke.Transparency = 0.2 + 0.8 * wt
+    waveStroke.Color = model and HOT or sample(0.5)
+end))
+
+-- ---------- AIMBOT LOOP ----------
+local AIM_STEP = "ArcaneSigilAimbot"
+RunService:BindToRenderStep(AIM_STEP, Enum.RenderPriority.Camera.Value + 1, function()
+    if killed or not aimEnabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local cursor = UserInputService:GetMouseLocation()
+
+    -- re-pick when we have nothing, or the lock has expired
+    if not aimTarget or not aimLockStart or (os.clock() - aimLockStart >= CONFIG.AIM_LOCK) then
+        aimTarget = pickAimTarget(cam, cursor)
+        aimLockStart = aimTarget and os.clock() or nil
+    end
+
+    local head = liveHead(aimTarget)
+    if not head then
+        aimTarget, aimLockStart = nil, nil
+        hideAimDrawings()
+        return
+    end
+
+    local sp = cam:WorldToViewportPoint(head.Position)
+    local target = Vector2.new(sp.X, sp.Y)
+    local centre = cam.ViewportSize / 2
+
+    if SnapLine then
+        SnapLine.From = centre
+        SnapLine.To = target
+        SnapLine.Visible = true
+    end
+    if HeadDot then
+        HeadDot.Position = target
+        HeadDot.Visible = true
+    end
+    if FovRing then
+        FovRing.Position = centre
+        FovRing.Radius = CONFIG.AIM_FOV / 2
+        FovRing.Visible = true
+    end
+
+    cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, head.Position), CONFIG.AIM_SNAP)
+end)
+
+-- ---------- KILL ----------
+env.ArcaneSigilKill = function()
+    if killed then return end
+    killed = true
+    aimEnabled = false
+    pcall(function() RunService:UnbindFromRenderStep(AIM_STEP) end)
+    for _, d in ipairs(drawings) do pcall(function() d:Remove() end) end
+    table.clear(drawings)
+    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+    pcall(function() UserInputService.MouseIconEnabled = true end)
+    pcall(function() gui:Destroy() end)
+    env.ArcaneSigilKill = nil
+end
