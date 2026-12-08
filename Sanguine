@@ -24,22 +24,31 @@
     otherwise from creator tags / anything you were shooting at when it died.
     Test keys:  = add a kill    - reset
 
-    AIMBOT — hold RMB: snaps the camera to the closest head near your cursor, inside the
-    FOV. Red snap line while aiming, nothing else drawn. Whatever the aimbot is on counts
-    as "engaged", so those kills feed the tiers, and the seal locks crimson onto it
-    (even in focus mode).
+    THEMES (Right Ctrl to switch):
+      Arcane    the original prism sigil (default)
+      Crimson   the dragon: black and blood-red seal with curved horns, fangs, a spined
+                crest, embers rising off it and a slow heartbeat throb
+      Icarus    wax-white to gold to sun-amber, sea-blue at the bottom; a pair of wings
+                spreads from the beam
+      Basilisk  venom yellow-green to deep emerald; the star becomes a serpent's eye with a
+                slit pupil that narrows and burns gold when you look at someone
 
-    Keys:  Right Alt = show / hide      ] = next theme      [ = focus mode      End = remove
-           RMB (hold) = aimbot
+    AIMBOT — hold RMB: snaps to the closest target near your cursor, inside the FOV.
+    MMB flips the aim point between head and torso (R15 UpperTorso, R6 Torso). A short
+    flash above the seal says which is live. Aimbot targets count as engaged, so those
+    kills feed the tiers, and the seal locks crimson onto them even in focus mode.
+
+    Keys:  Right Alt = show / hide      Right Ctrl = next theme      [ = focus mode
+           RMB = aim (hold)      MMB = head / torso      End = remove
 ]]
 
 -- ======================= SETTINGS =======================
 local CONFIG = {
     TOGGLE_KEY   = Enum.KeyCode.RightAlt,
-    THEME_KEY    = Enum.KeyCode.RightBracket,
+    THEME_KEY    = Enum.KeyCode.RightControl,
     FOCUS_KEY    = Enum.KeyCode.LeftBracket,
     KILL_KEY     = Enum.KeyCode.End,
-    THEME        = "Prism",
+    THEME        = "Arcane",
     FOCUS        = false,
 
     FOLLOW_MOUSE = true,     -- false = always screen centre
@@ -68,28 +77,56 @@ local CONFIG = {
     TEST_RESET_KEY = Enum.KeyCode.Minus,
 
     -- aimbot
-    AIM_KEY      = Enum.UserInputType.MouseButton2, -- RMB
-    AIM_FOV      = 216,      -- diameter of the lock cone, in pixels (no ring drawn)
-    AIM_RANGE    = 600,      -- studs
-    AIM_LOCK     = 0.2,      -- seconds a target is held before re-picking
-    AIM_SNAP     = 1,        -- 1 = instant snap, lower = smooth
+    AIM_KEY   = Enum.UserInputType.MouseButton2, -- RMB, hold to aim
+    PART_KEY  = Enum.UserInputType.MouseButton3, -- MMB, flips head <-> torso
+    AIM_PART  = "Head",  -- starting point: "Head" or "Torso"
+    AIM_FOV   = 216,     -- diameter of the lock cone, in pixels (no ring drawn)
+    AIM_RANGE = 600,     -- studs
+    AIM_LOCK  = 0.2,     -- seconds a target is held before re-picking
+    AIM_SNAP  = 1,       -- 1 = instant snap, lower = smooth
+}
+local PART_ORDER = {
+    Head  = {"Head"},
+    Torso = {"UpperTorso", "Torso", "HumanoidRootPart"},
 }
 local TIER_NAMES = {"Dormant", "Kindled", "Awakened", "Ascendant", "Transcendent"}
 
--- colour stops from the TOP of the sigil (0) to the BOTTOM (1)
+-- stops: colour from the TOP of the sigil (0) to the BOTTOM (1)
+-- hot = colour when it's on a target, glowColor = halo colour (nil = same as the stroke)
+-- motif = extra shape for that theme, backdrop = how dark the disc behind the seal is
 local THEMES = {
-    Prism = {
+    Arcane = {stops = {
         {0.00, Color3.fromRGB(90, 190, 255)}, {0.25, Color3.fromRGB(180, 120, 255)},
         {0.50, Color3.fromRGB(255, 95, 170)}, {0.70, Color3.fromRGB(255, 150, 80)},
-        {0.85, Color3.fromRGB(245, 220, 90)}, {1.00, Color3.fromRGB(110, 235, 160)},
+        {0.85, Color3.fromRGB(245, 220, 90)}, {1.00, Color3.fromRGB(110, 235, 160)}}},
+    Crimson = { -- the dragon
+        stops = {{0, Color3.fromRGB(170, 14, 26)}, {0.45, Color3.fromRGB(105, 0, 12)}, {0.8, Color3.fromRGB(160, 20, 18)},
+                 {1, Color3.fromRGB(210, 60, 20)}},
+        hot = Color3.fromRGB(255, 110, 30), core = Color3.fromRGB(120, 0, 10), dot = Color3.fromRGB(255, 120, 60),
+        glowColor = Color3.new(0, 0, 0), glow = 1.8, soften = 0, spread = 1, backdrop = 0.5, motif = "dragon",
     },
-    Arcane   = {{0, Color3.fromRGB(255, 220, 130)}, {0.5, Color3.fromRGB(200, 140, 255)}, {1, Color3.fromRGB(255, 200, 110)}},
-    Frost    = {{0, Color3.fromRGB(235, 250, 255)}, {0.5, Color3.fromRGB(120, 200, 255)}, {1, Color3.fromRGB(150, 160, 255)}},
-    Infernal = {{0, Color3.fromRGB(255, 230, 120)}, {0.5, Color3.fromRGB(255, 110, 50)}, {1, Color3.fromRGB(255, 50, 60)}},
-    Verdant  = {{0, Color3.fromRGB(220, 255, 160)}, {0.5, Color3.fromRGB(100, 240, 160)}, {1, Color3.fromRGB(60, 200, 210)}},
+    Icarus = {
+        stops = {{0, Color3.fromRGB(255, 248, 230)}, {0.3, Color3.fromRGB(255, 214, 120)}, {0.6, Color3.fromRGB(245, 160, 70)},
+                 {0.85, Color3.fromRGB(230, 120, 60)}, {1, Color3.fromRGB(110, 170, 235)}},
+        hot = Color3.fromRGB(255, 120, 40), core = Color3.fromRGB(255, 200, 110), dot = Color3.new(1, 1, 1),
+        glow = 1.1, soften = 0.08, spread = 0.9, backdrop = 0, motif = "wings",
+    },
+    Basilisk = {
+        stops = {{0, Color3.fromRGB(220, 255, 110)}, {0.45, Color3.fromRGB(70, 220, 120)}, {1, Color3.fromRGB(20, 130, 95)}},
+        hot = Color3.fromRGB(255, 225, 50), core = Color3.fromRGB(60, 200, 110), dot = Color3.fromRGB(255, 240, 150),
+        glow = 1.2, soften = 0.05, spread = 0.85, backdrop = 0.2, motif = "eye",
+    },
+    -- these still work if you set THEME to one of them
+    Prism = {stops = {
+        {0.00, Color3.fromRGB(90, 190, 255)}, {0.25, Color3.fromRGB(180, 120, 255)},
+        {0.50, Color3.fromRGB(255, 95, 170)}, {0.70, Color3.fromRGB(255, 150, 80)},
+        {0.85, Color3.fromRGB(245, 220, 90)}, {1.00, Color3.fromRGB(110, 235, 160)}}},
+    Aurum    = {stops = {{0, Color3.fromRGB(255, 220, 130)}, {0.5, Color3.fromRGB(200, 140, 255)}, {1, Color3.fromRGB(255, 200, 110)}}},
+    Frost    = {stops = {{0, Color3.fromRGB(235, 250, 255)}, {0.5, Color3.fromRGB(120, 200, 255)}, {1, Color3.fromRGB(150, 160, 255)}}},
 }
-local THEME_ORDER = {"Prism", "Arcane", "Frost", "Infernal", "Verdant"}
-local HOT = Color3.fromRGB(255, 60, 85)
+local THEME_ORDER = {"Arcane", "Crimson", "Icarus", "Basilisk"} -- what Right Ctrl cycles through
+local DEFAULT_HOT = Color3.fromRGB(255, 60, 85)
+local HOT = DEFAULT_HOT
 -- ========================================================
 
 local Players = game:GetService("Players")
@@ -422,6 +459,121 @@ burst.Parent = root
 do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = burst end
 local burstStroke = Instance.new("UIStroke"); burstStroke.Transparency = 1; burstStroke.Parent = burst
 
+-- ---------- THEME MOTIFS ----------
+-- Crimson: a smoky black disc behind the seal
+local backdrop = Instance.new("Frame")
+backdrop.AnchorPoint = Vector2.new(0.5, 0.5)
+backdrop.Size = UDim2.fromOffset((R_OUTER + 3 * S) * 2, (R_OUTER + 3 * S) * 2)
+backdrop.BackgroundColor3 = Color3.new(0, 0, 0)
+backdrop.BackgroundTransparency = 1
+backdrop.BorderSizePixel = 0
+backdrop.ZIndex = 0
+backdrop.Parent = root
+do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = backdrop end
+
+-- Crimson dragon: horns sweeping up off the seal, fangs below, a spined crest, embers
+local dragonG = newGroup(3)
+do
+    -- horns: start on the outer ring (upper left / right), rise and curl back in, thick to thin
+    local HORN = {{0, 0}, {2.2, -3}, {3.8, -6.3}, {4.5, -9.6}, {4.1, -12.6}, {2.8, -15}, {1, -16.4}}
+    for _, sgn in ipairs({-1, 1}) do
+        local a = math.rad(-90 + sgn * 32)
+        local bx, by = math.cos(a) * R_OUTER, math.sin(a) * R_OUTER
+        for i = 1, #HORN - 1 do
+            local p, q = HORN[i], HORN[i + 1]
+            line(dragonG, "fixed", bx + sgn * p[1] * S, by + p[2] * S, bx + sgn * q[1] * S, by + q[2] * S,
+                i <= 2 and 2 or (i <= 4 and 1.5 or 1), 0.95 - i * 0.07, 5)
+        end
+        -- a smaller back-horn
+        local a2 = math.rad(-90 + sgn * 52)
+        local b2x, b2y = math.cos(a2) * R_OUTER, math.sin(a2) * R_OUTER
+        line(dragonG, "fixed", b2x, b2y, b2x + sgn * 3.6 * S, b2y - 4.6 * S, 1.5, 0.7, 5)
+        line(dragonG, "fixed", b2x + sgn * 3.6 * S, b2y - 4.6 * S, b2x + sgn * 3.4 * S, b2y - 7 * S, 1, 0.5, 5)
+        -- fangs: long and narrow, hanging below the seal either side of the axis
+        local f = math.rad(90 - sgn * 24)
+        local fx, fy = math.cos(f) * R_OUTER, math.sin(f) * R_OUTER
+        local tipX, tipY = fx - sgn * 2.2 * S, fy + 8 * S
+        line(dragonG, "fixed", fx - sgn * 1.4 * S, fy - 0.4 * S, tipX, tipY, 1.2, 0.9, 5)
+        line(dragonG, "fixed", fx + sgn * 1.4 * S, fy + 0.4 * S, tipX, tipY, 1.2, 0.9, 5)
+    end
+    -- spined crest: sharp spikes around the outer ring (gaps for the horns, fangs, beam and axis)
+    for i = 0, 23 do
+        local deg = i * 15 + 7.5
+        local function near(x) return math.abs(((deg - x + 180) % 360) - 180) < 10 end
+        if not (near(270) or near(90) or near(0) or near(180) or near(238) or near(302) or near(66) or near(114)) then
+            local a = math.rad(deg)
+            local len = (i % 2 == 0 and 3 or 1.8) * S
+            local w = math.rad(3.2)
+            local tip = Vector2.new(math.cos(a) * (R_OUTER + len), math.sin(a) * (R_OUTER + len))
+            for _, side in ipairs({-1, 1}) do
+                local b = a + side * w
+                line(dragonG, "fixed", math.cos(b) * R_OUTER, math.sin(b) * R_OUTER, tip.X, tip.Y, 1, 0.75, 4)
+            end
+        end
+    end
+end
+-- embers drifting up off the seal
+local embers = {}
+for i = 1, 7 do
+    local f = Instance.new("Frame")
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.BorderSizePixel = 0
+    f.ZIndex = 6
+    f.Parent = root
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = f
+    embers[i] = {f = f, phase = i / 7, x = (math.random() - 0.5) * 30}
+end
+
+-- Icarus: wings spreading from the beam (primaries above, short coverts below)
+local wingsG = newGroup(3)
+local wingFeathers = {}
+for _, sgn in ipairs({-1, 1}) do
+    local tips = {}
+    local LENS = {5, 6, 6.8, 6.8, 6, 4.8}
+    for i = 0, 5 do
+        local bx, by = sgn * (10 + i * 3.4) * S, -1.4 * S
+        local a = math.rad(64 - i * 7)
+        local L = LENS[i + 1] * S
+        local tx, ty = bx + sgn * math.cos(a) * L, by - math.sin(a) * L
+        table.insert(wingFeathers, line(wingsG, "fixed", bx, by, tx, ty, 1, 0.75 - i * 0.05, 4))
+        table.insert(tips, {tx, ty})
+    end
+    for i = 1, #tips - 1 do -- the wing's leading edge
+        line(wingsG, "fixed", tips[i][1], tips[i][2], tips[i + 1][1], tips[i + 1][2], 1, 0.35, 4)
+    end
+    for i = 0, 3 do -- coverts under the beam
+        local bx, by = sgn * (11.5 + i * 3.8) * S, 1.4 * S
+        local a = math.rad(38)
+        line(wingsG, "fixed", bx, by, bx + sgn * math.cos(a) * 3 * S, by + math.sin(a) * 3 * S, 1, 0.35, 4)
+    end
+end
+
+-- Basilisk: an almond serpent's eye with a slit pupil (replaces the star)
+local eyeG = newGroup(4)
+do
+    local W, H, N = 15 * S, 7.5 * S, 10
+    for _, sgn in ipairs({-1, 1}) do
+        for i = 0, N - 1 do
+            local x1 = -W + 2 * W * i / N
+            local x2 = -W + 2 * W * (i + 1) / N
+            local y1 = sgn * H * (1 - (x1 / W) ^ 2)
+            local y2 = sgn * H * (1 - (x2 / W) ^ 2)
+            line(eyeG, "fixed", x1, y1, x2, y2, 1, 0.8, 4)
+        end
+    end
+end
+local pupil = Instance.new("Frame")
+pupil.AnchorPoint = Vector2.new(0.5, 0.5)
+pupil.Size = UDim2.fromOffset(1.8 * S, 11 * S)
+pupil.BackgroundColor3 = Color3.fromRGB(8, 20, 10)
+pupil.BorderSizePixel = 0
+pupil.ZIndex = 8
+pupil.Parent = eyeG
+do local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = pupil end
+local pupilEdge = Instance.new("UIStroke")
+pupilEdge.Thickness = 1
+pupilEdge.Parent = pupil
+
 -- crosshair arms: vertical axis (top / bottom) and a horizontal light beam (left / right)
 local arms = {}
 local function makeArm(dir, isBeam)
@@ -518,14 +670,41 @@ rank.TextTransparency = 1
 rank.ZIndex = 10
 rank.Parent = root
 
+-- aim point flash (head / torso), sits just above the rank line
+local partLabel = Instance.new("TextLabel")
+partLabel.AnchorPoint = Vector2.new(0.5, 1)
+partLabel.Size = UDim2.fromOffset(200, 14)
+partLabel.Position = UDim2.fromOffset(0, -(R_RIM + 22 * S))
+partLabel.BackgroundTransparency = 1
+partLabel.Font = Enum.Font.Garamond
+partLabel.TextSize = 13
+partLabel.TextColor3 = Color3.fromRGB(255, 90, 110)
+partLabel.TextStrokeTransparency = 0.45
+partLabel.TextTransparency = 1
+partLabel.ZIndex = 10
+partLabel.Parent = root
+
 -- ---------- STATE ----------
-local stops = THEMES[CONFIG.THEME] or THEMES.Prism
+local theme, stops
+local function applyTheme(name)
+    theme = THEMES[name] or THEMES.Arcane
+    stops = theme.stops
+    HOT = theme.hot or DEFAULT_HOT
+end
+applyTheme(CONFIG.THEME)
 local themeIndex = table.find(THEME_ORDER, CONFIG.THEME) or 1
 local visible, killed = true, false
 local born = os.clock()
 local gap, recoil, lock = CONFIG.BASE_GAP, 0, 0
 local fireT, holding = 10, false
 local holdStart, charge = 0, 0
+
+-- aimbot state
+local aimEnabled = false
+local aimTarget = nil
+local aimLockStart = nil
+local aimPart = PART_ORDER[CONFIG.AIM_PART] and CONFIG.AIM_PART or "Head"
+local partFlash = 10
 
 -- ---------- KILLS ----------
 local K = {
@@ -617,7 +796,7 @@ local infoText = ""
 
 local function ease(cur, target, rate, dt) return cur + (target - cur) * (1 - math.exp(-rate * dt)) end
 local function sample(t)
-    t = math.clamp(0.5 + (t - 0.5) * CONFIG.COLOR_SPREAD, 0, 1)
+    t = math.clamp(0.5 + (t - 0.5) * (theme.spread or CONFIG.COLOR_SPREAD), 0, 1)
     for i = 1, #stops - 1 do
         local a, b = stops[i], stops[i + 1]
         if t <= b[1] then return a[2]:Lerp(b[2], (t - a[1]) / math.max(b[1] - a[1], 1e-3)) end
@@ -625,7 +804,7 @@ local function sample(t)
     return stops[#stops][2]
 end
 local rawSample = sample
-sample = function(t) return rawSample(t):Lerp(Color3.new(1, 1, 1), CONFIG.SOFTEN) end
+sample = function(t) return rawSample(t):Lerp(Color3.new(1, 1, 1), theme.soften or CONFIG.SOFTEN) end
 local function ringSequence(lockAmt)
     local kps = {}
     for i = 0, 6 do
@@ -655,10 +834,6 @@ local function hovered(cam, pos)
 end
 
 -- ---------- AIMBOT ----------
-local aimEnabled = false
-local aimTarget = nil
-local aimLockStart = nil
-
 local drawings = {}
 local SnapLine
 local function mkDrawing(class, props)
@@ -674,15 +849,19 @@ local function hideAimDrawings()
     if SnapLine then SnapLine.Visible = false end
 end
 
-local function liveHead(pl)
+-- resolves the part for the current aim mode on a given character
+local function liveTarget(pl)
     if not pl or not pl.Character then return nil end
     local hum = pl.Character:FindFirstChildOfClass("Humanoid")
-    local head = pl.Character:FindFirstChild("Head")
-    if not hum or not head or hum.Health <= 0 then return nil end
-    return head, hum
+    if not hum or hum.Health <= 0 then return nil end
+    for _, name in ipairs(PART_ORDER[aimPart]) do
+        local p = pl.Character:FindFirstChild(name)
+        if p and p:IsA("BasePart") then return p, hum end
+    end
+    return nil
 end
 
--- closest live head to the cursor, inside the FOV and range
+-- closest live target part to the cursor, inside the FOV and range
 local function pickAimTarget(cam, cursor)
     local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
     if not me then return nil end
@@ -690,13 +869,13 @@ local function pickAimTarget(cam, cursor)
     local best, bestDist = nil, math.huge
     for _, pl in ipairs(Players:GetPlayers()) do
         if pl ~= player then
-            local head = liveHead(pl)
-            if head then
-                local sp, onScreen = cam:WorldToViewportPoint(head.Position)
+            local part = liveTarget(pl)
+            if part then
+                local sp, onScreen = cam:WorldToViewportPoint(part.Position)
                 local p = Vector2.new(sp.X, sp.Y)
                 if sp.Z > 0 and onScreen
                     and (p - centre).Magnitude <= CONFIG.AIM_FOV / 2
-                    and (head.Position - me.Position).Magnitude <= CONFIG.AIM_RANGE then
+                    and (part.Position - me.Position).Magnitude <= CONFIG.AIM_RANGE then
                     local d = (p - cursor).Magnitude
                     if d < bestDist then best, bestDist = pl, d end
                 end
@@ -720,6 +899,13 @@ track(UserInputService.InputBegan:Connect(function(input, gp)
         aimTarget, aimLockStart = nil, nil
         return
     end
+    if input.UserInputType == CONFIG.PART_KEY then
+        aimPart = (aimPart == "Head") and "Torso" or "Head"
+        aimTarget, aimLockStart = nil, nil -- re-pick against the new part
+        partLabel.Text = aimPart:upper()
+        partFlash = 0
+        return
+    end
     if gp then return end
     if input.KeyCode == CONFIG.TOGGLE_KEY then
         visible = not visible
@@ -727,7 +913,7 @@ track(UserInputService.InputBegan:Connect(function(input, gp)
         if not visible then UserInputService.MouseIconEnabled = true end
     elseif input.KeyCode == CONFIG.THEME_KEY then
         themeIndex = themeIndex % #THEME_ORDER + 1
-        stops = THEMES[THEME_ORDER[themeIndex]]
+        applyTheme(THEME_ORDER[themeIndex])
         infoText = "— " .. THEME_ORDER[themeIndex] .. " —"
         info.TextTransparency = 0
     elseif input.KeyCode == CONFIG.FOCUS_KEY then
@@ -769,8 +955,8 @@ track(RunService.RenderStepped:Connect(function(dt)
     local aiming = aimEnabled and aimTarget ~= nil
     local model, hum, hitPos = hovered(cam, pos)
     if aiming then
-        local aHead, aHum = liveHead(aimTarget)
-        if aHead then model, hum, hitPos = aimTarget.Character, aHum, aHead.Position else aiming = false end
+        local aPart, aHum = liveTarget(aimTarget)
+        if aPart then model, hum, hitPos = aimTarget.Character, aHum, aPart.Position else aiming = false end
     elseif focus then
         model = nil
     end
@@ -788,11 +974,21 @@ track(RunService.RenderStepped:Connect(function(dt)
     info.TextTransparency = ease(info.TextTransparency, (model and CONFIG.TARGET_INFO) and 0 or 1, 8, dt)
     info.TextStrokeTransparency = 0.4 + info.TextTransparency * 0.6
 
+    -- aim point flash
+    partFlash = partFlash + dt
+    partLabel.TextTransparency = math.clamp((partFlash - 0.45) / 0.25, 0, 1)
+    partLabel.TextStrokeTransparency = 0.45 + partLabel.TextTransparency * 0.55
+    partLabel.TextColor3 = sample(0.5):Lerp(HOT, lock)
+
     -- focus mode keeps only the rings, axes, beam and dot
     -- tiers fade in / out
     for t = 1, 4 do K.tierA[t] = ease(K.tierA[t], K.tier >= t and 1 or 0, 5, dt) end
     K.killT, K.ascendT, K.rankT = K.killT + dt, K.ascendT + dt, K.rankT + dt
-    starG.Visible, stavesG.Visible, moonsG.Visible = not focus, not focus and K.tierA[1] > 0.01, not focus and K.tierA[2] > 0.01
+    local motif = theme.motif or "none"
+    starG.Visible, stavesG.Visible, moonsG.Visible = not focus and motif ~= "eye", not focus and K.tierA[1] > 0.01, not focus and K.tierA[2] > 0.01
+    wingsG.Visible = not focus and motif == "wings"
+    dragonG.Visible = motif == "dragon"
+    eyeG.Visible = motif == "eye"
     ticksG.Visible, wave.Visible, glowLayer.Visible = not focus, not focus, not focus
     rimG.Visible, raysG.Visible = K.tierA[2] > 0.01, not focus and K.tierA[4] > 0.01
 
@@ -844,7 +1040,7 @@ track(RunService.RenderStepped:Connect(function(dt)
     local fade = CONFIG.OPACITY * intro
     local ringSeq = ringSequence(lock)
     local tierGlow = 0.55 + 0.3 * K.tier -- Dormant 0.55x ... Transcendent 1.75x
-    local glowAmt = math.clamp(CONFIG.GLOW * tierGlow * (1 + wound * 1.2 + pulse) * (focus and 0.5 or 1), 0, 0.9)
+    local glowAmt = math.clamp(CONFIG.GLOW * (theme.glow or 1) * tierGlow * (1 + wound * 1.2 + pulse) * (focus and 0.5 or 1), 0, 0.9)
     local flow = K.tierA[4]
     for _, p in ipairs(paint) do
         local a = p.alpha * fade * (p.tl and K.tierA[p.tl] or 1)
@@ -852,7 +1048,7 @@ track(RunService.RenderStepped:Connect(function(dt)
             p.obj.Color = Color3.new(1, 1, 1)
             p.ring.Color = ringSeq
             p.halo.Transparency = 1 - a * glowAmt * 0.55
-            p.haloGrad.Color = ringSeq
+            p.haloGrad.Color = theme.glowColor and ColorSequence.new(theme.glowColor) or ringSeq
         else
             local r = math.rad(ROT[p.layer] or 0)
             local y = p.x * math.sin(r) + p.y * math.cos(r)
@@ -861,7 +1057,7 @@ track(RunService.RenderStepped:Connect(function(dt)
             local col = sample(t):Lerp(HOT, lock)
             p.obj[p.prop] = col
             if p.glow then
-                p.glow.Color = col
+                p.glow.Color = theme.glowColor or col
                 p.glow.Transparency = 1 - a * glowAmt * 0.45
             end
         end
@@ -947,7 +1143,47 @@ track(RunService.RenderStepped:Connect(function(dt)
     -- core glow + shockwave
     local gs = (7 + breathe * 3 + pulse * 7 + wound * 8) * S
     coreGlow.Size = UDim2.fromOffset(gs, gs)
-    coreGlow.BackgroundColor3 = sample(0.5):Lerp(HOT, lock)
+    coreGlow.BackgroundColor3 = (theme.core or sample(0.5)):Lerp(HOT, lock)
+    dot.BackgroundColor3 = theme.dot or Color3.new(1, 1, 1)
+    backdrop.BackgroundTransparency = 1 - (theme.backdrop or 0) * fade * (focus and 0.5 or 1)
+    if motif == "eye" then
+        -- the slit narrows and the eye burns gold when it's on someone; it blinks wider when you fire
+        local pw = (1.8 - lock * 0.9 + pulse * 1.2) * S
+        pupil.Size = UDim2.fromOffset(pw, (11 - lock * 1.5) * S)
+        pupil.BackgroundColor3 = Color3.fromRGB(8, 20, 10):Lerp(HOT, lock * 0.35)
+        pupilEdge.Color = sample(0.4):Lerp(HOT, lock)
+        pupilEdge.Transparency = 1 - (0.6 + lock * 0.4) * fade
+        pupil.BackgroundTransparency = 1 - fade
+    end
+    -- dragon: a slow heartbeat (thump-thump) that swells the dark disc and the core, plus embers
+    for _, e in ipairs(embers) do e.f.Visible = motif == "dragon" and not focus end
+    if motif == "dragon" then
+        local bt = now % 1.3
+        local beat = math.exp(-((bt - 0.0) / 0.06) ^ 2) + 0.7 * math.exp(-((bt - 0.24) / 0.06) ^ 2)
+        backdrop.BackgroundTransparency = 1 - math.clamp((theme.backdrop + beat * 0.15) * fade, 0, 0.85)
+        coreGlow.BackgroundTransparency = 1 - math.clamp((0.25 + beat * 0.35 + pulse * 0.3 + wound * 0.2) * fade, 0, 0.9)
+        dragonG:FindFirstChildOfClass("UIScale").Scale = 1 + beat * 0.03 + pulse * 0.06
+        if not focus then
+            for _, e in ipairs(embers) do
+                local t = (now * (0.45 + charge * 0.03) + e.phase) % 1 -- 0 = born at the seal, 1 = gone
+                local x = e.x * S + math.sin(now * 2 + e.phase * 9) * 2 * S
+                local y = (14 - t * 46) * S
+                e.f.Position = UDim2.fromOffset(x, y)
+                local sz = (1.8 - t * 1.0) * S
+                e.f.Size = UDim2.fromOffset(sz, sz)
+                e.f.BackgroundColor3 = Color3.fromRGB(255, 170, 60):Lerp(Color3.fromRGB(150, 10, 10), t)
+                e.f.BackgroundTransparency = 1 - math.sin(t * math.pi) * 0.9 * fade
+                if t < 0.02 then e.x = (math.random() - 0.5) * 30 end
+            end
+        end
+    end
+    if motif == "wings" then
+        -- wings beat slowly, faster as the sigil winds up
+        wingsG.Rotation = 0
+        local beat = math.sin(now * (2 + charge * 0.3)) * (1 + wound * 2)
+        local spread = 1 + pulse * 0.15 + lock * 0.1
+        wingsG:FindFirstChildOfClass("UIScale").Scale = spread + beat * 0.015
+    end
     coreGlow.BackgroundTransparency = 1 - (0.1 + breathe * 0.05 + pulse * 0.25 + wound * 0.2) * fade
     local wt = math.clamp(fireT / 0.35, 0, 1)
     local wr = R_A + wt * (R_OUTER + 6 * S - R_A)
@@ -971,21 +1207,21 @@ RunService:BindToRenderStep(AIM_STEP, Enum.RenderPriority.Camera.Value + 1, func
         aimLockStart = aimTarget and os.clock() or nil
     end
 
-    local head = liveHead(aimTarget)
-    if not head then
+    local part = liveTarget(aimTarget)
+    if not part then
         aimTarget, aimLockStart = nil, nil
         hideAimDrawings()
         return
     end
 
     if SnapLine then
-        local sp = cam:WorldToViewportPoint(head.Position)
+        local sp = cam:WorldToViewportPoint(part.Position)
         SnapLine.From = cam.ViewportSize / 2
         SnapLine.To = Vector2.new(sp.X, sp.Y)
         SnapLine.Visible = true
     end
 
-    cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, head.Position), CONFIG.AIM_SNAP)
+    cam.CFrame = cam.CFrame:Lerp(CFrame.new(cam.CFrame.Position, part.Position), CONFIG.AIM_SNAP)
 end)
 
 -- ---------- KILL ----------
